@@ -2,42 +2,46 @@ const express = require("express");
 const router = express.Router();
 const bcrypt = require("bcrypt");
 const pool = require("../db/pool");
+const validPassword = p => typeof p === "string" && p.length >= 8 && Buffer.byteLength(p) <= 72;
+const validEmail = e => typeof e === "string" && e.length <= 100 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+function startSession(req, user) {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate(err => {
+      if (err) return reject(err);
+      req.session.user = { id: user.user_id, username: user.username, email: user.email };
+      req.session.save(err => err ? reject(err) : resolve());
+    });
+  });
+}
 
 // --- REGISTER ---
 router.post("/register", async (req, res) => {
-  console.log("📝 REGISTER REQUEST RECEIVED");
-  console.log("Request body:", req.body);
-  
-  const { username, email, password } = req.body;
 
-  if (!username || !email || !password) {
-    console.log("❌ Missing fields");
-    return res.status(400).json({ error: "All fields are required" });
+
+  
+  const { username, email, password } = req.body || {};
+
+  if (typeof username !== "string" || !username.trim() || username.length > 50 || !validEmail(email) || !validPassword(password)) {
+
+    return res.status(400).json({ error: "Enter valid account details and a password of 8 characters minimum (72 bytes maximum)" });
   }
 
   try {
-    console.log("Hashing password...");
+
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    console.log("Inserting into database...");
     const result = await pool.query(
       "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING user_id, username, email",
       [username, email, hashedPassword]
     );
 
-    console.log("✅ User created:", result.rows[0]);
 
-    req.session.user = {
-      id: result.rows[0].user_id,
-      username: result.rows[0].username,
-      email: result.rows[0].email,
-    };
+    await startSession(req, result.rows[0]);
 
-    console.log("✅ Session created");
     res.json({ message: "Registered successfully", user: req.session.user });
   } catch (err) {
     if (err.code === "23505") {
-      console.log("❌ Duplicate username/email");
+
       return res.status(400).json({ error: "Username or email already exists" });
     }
 
@@ -48,51 +52,43 @@ router.post("/register", async (req, res) => {
 
 // --- LOGIN ---
 router.post("/login", async (req, res) => {
-  console.log("🔐 LOGIN REQUEST RECEIVED");
-  console.log("Request body:", req.body);
-  
-  const { email, password } = req.body;
 
-  if (!email || !password) {
-    console.log("Missing credentials");
+
+  
+  const { email, password } = req.body || {};
+
+  if (!validEmail(email) || typeof password !== "string" || !password || Buffer.byteLength(password) > 72) {
+
     return res.status(400).json({ error: "Email and password required" });
   }
 
   try {
-    console.log("Querying database for:", email);
+
     const result = await pool.query(
       "SELECT user_id, username, email, password_hash FROM users WHERE email = $1",
       [email]
     );
 
-    console.log("Query returned", result.rows.length, "rows");
 
     const user = result.rows[0];
     
     if (!user) {
-      console.log("User not found");
+
       return res.status(400).json({ error: "Invalid credentials" });
     }
 
-    console.log("User found:", user.username);
-    console.log("Hash length:", user.password_hash.length);
-    
-    console.log("Comparing passwords...");
+
+
     const valid = await bcrypt.compare(password, user.password_hash);
-    console.log("Password valid:", valid);
+
     
     if (!valid) {
-      console.log("Invalid password");
+
       return res.status(400).json({ error: "Invalid credentials" });
     }
 
-    req.session.user = {
-      id: user.user_id,
-      username: user.username,
-      email: user.email,
-    };
+    await startSession(req, user);
 
-    console.log("Login successful!");
     res.json({ message: "Logged in successfully", user: req.session.user });
   } catch (err) {
     console.error("Login error:", err);
@@ -102,14 +98,33 @@ router.post("/login", async (req, res) => {
 
 // --- LOGOUT ---
 router.post("/logout", (req, res) => {
-  req.session.destroy(() => {
+  req.session.destroy(err => {
+    if (err) return res.status(500).json({ error: "Session error" });
+    res.clearCookie("connect.sid");
     res.json({ message: "Logged out" });
   });
 });
 
 // --- CURRENT USER ---
-router.get("/current-user", (req, res) => {
-  res.json({ user: req.session.user || null });
+router.get("/current-user", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!req.session.user) return res.json({ user: null });
+  try {
+    const result = await pool.query(
+      "SELECT user_id AS id, username, email, created_at FROM users WHERE user_id = $1",
+      [req.session.user.id]
+    );
+    if (!result.rows[0]) {
+      return req.session.destroy(err => {
+        if (err) return res.status(500).json({ error: "Session error" });
+        res.clearCookie("connect.sid");
+        res.json({ user: null });
+      });
+    }
+    res.json({ user: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: "Unable to load profile" });
+  }
 });
 
 // --- CHANGE PASSWORD ---
@@ -117,10 +132,10 @@ router.post("/change-password", async (req, res) => {
   if (!req.session.user)
     return res.status(401).json({ error: "Not logged in" });
 
-  const { currentPassword, newPassword } = req.body;
+  const { currentPassword, newPassword } = req.body || {};
 
-  if (!currentPassword || !newPassword)
-    return res.status(400).json({ error: "All fields are required" });
+  if (typeof currentPassword !== "string" || !currentPassword || !validPassword(newPassword))
+    return res.status(400).json({ error: "Enter valid account details and a password of 8 characters minimum (72 bytes maximum)" });
 
   try {
     const result = await pool.query(
@@ -156,7 +171,9 @@ router.delete("/delete-account", async (req, res) => {
 
   try {
     await pool.query("DELETE FROM users WHERE user_id = $1", [req.session.user.id]);
-    req.session.destroy(() => {
+    req.session.destroy(err => {
+    if (err) return res.status(500).json({ error: "Session error" });
+    res.clearCookie("connect.sid");
       res.json({ message: "Account deleted successfully" });
     });
   } catch (err) {

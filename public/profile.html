@@ -27,7 +27,7 @@
       <ul class="profile-menu">
         <li><a href="profile.html">Profile</a></li>
         <li><a href="settings.html">Settings</a></li>
-        <li><a href="logout.html">Logout</a></li>
+        <li><a href="#" id="profile-logout">Logout</a></li>
       </ul>
     </div>
 
@@ -42,36 +42,30 @@
     </main>
 
     <script>
-        // ======UTILITY FUNCTIONS======
-        function getUsers() {
-            return JSON.parse(localStorage.getItem("users")) || [];
+      async function loadProfile() {
+        try {
+          const response = await fetch("/auth/current-user", { cache: "no-store" });
+          if (!response.ok) throw new Error("Profile unavailable");
+          const { user } = await response.json();
+          if (!user) return window.location.replace("login.html");
+          document.getElementById("profile-username").textContent = user.username;
+          document.getElementById("profile-email").textContent = user.email;
+          document.getElementById("profile-member-since").textContent = user.created_at
+            ? new Date(user.created_at).toLocaleDateString() : "N/A";
+          document.getElementById("login-link").hidden = true;
+        } catch (error) {
+          document.querySelector(".profile-card").textContent = "Unable to load profile. Please try again.";
         }
-
-        function getCurrentUser() {
-            return localStorage.getItem("currentUser");
-        }
-
-        // ======LOAD CURRENT USER DATA======
-        const users = getUsers();
-
-        if (!currentUser) {
-            alert("You must be logged in to access your profile.");
-            window.location.href = "login.html";
-        }
-
-        const user = users.find(u => u.username === currentUser);
-
-        if (!user) {
-            alert("User not found. Please log in again.");
-            localStorage.removeItem("currentUser");
-            window.location.href = "login.html";
-        }
-
-        // Populate profile info dynamically
-        document.getElementById("profile-username").textContent = user.username;
-        document.getElementById("profile-email").textContent = user.email;
-        document.getElementById("profile-member-since").textContent = user.memberSince || "N/A";
-
+      }
+      document.getElementById("profile-logout").addEventListener("click", async event => {
+        event.preventDefault();
+        try {
+          const response = await fetch("/auth/logout", { method: "POST" });
+          if (!response.ok) throw new Error();
+          window.location.replace("index.html");
+        } catch { alert("Unable to log out. Please try again."); }
+      });
+      loadProfile();
     </script>
 
   </body>
