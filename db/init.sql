@@ -1,14 +1,12 @@
+BEGIN;
 /* ====== DATABASE SCHEMA ====== */
 /**
  * Run: sudo -u postgres psql -d library_db -f db/init.sql
  */
 
--- Drop existing tables
-DROP TABLE IF EXISTS users CASCADE;
-DROP TABLE IF EXISTS books CASCADE;
-
+-- Preserve existing tables and data
 -- Users table for authentication
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   user_id SERIAL PRIMARY KEY,
   username VARCHAR(50) UNIQUE NOT NULL,
   email VARCHAR(100) UNIQUE NOT NULL,
@@ -17,7 +15,7 @@ CREATE TABLE users (
 );
 
 -- Books table for product catalog
-CREATE TABLE books (
+CREATE TABLE IF NOT EXISTS books (
   book_id SERIAL PRIMARY KEY,
   title VARCHAR(255) NOT NULL,
   author VARCHAR(255) NOT NULL,
@@ -29,7 +27,8 @@ CREATE TABLE books (
   image_url VARCHAR(255) NOT NULL
 );
 
-INSERT INTO books (title, author, genre, price, rating, review_count, description, image_url) VALUES
+INSERT INTO books (title, author, genre, price, rating, review_count, description, image_url)
+SELECT seed.* FROM (VALUES
 ('1984', 'George Orwell', 'fiction', 15.99, 4.8, 12543, 'A dystopian social science fiction novel and cautionary tale about the dangers of totalitarianism.', '1984.jpg'),
 ('Brave New World', 'Aldous Huxley', 'scifi', 14.99, 4.6, 8932, 'A dystopian novel set in a futuristic World State of genetically modified citizens and intelligence-based social hierarchy.', 'bnw.jpg'),
 ('The Catcher in the Rye', 'J.D. Salinger', 'fiction', 13.99, 4.4, 9821, 'A story about teenage rebellion and angst, following Holden Caulfield through New York City.', 'citr.jpg'),
@@ -41,12 +40,36 @@ INSERT INTO books (title, author, genre, price, rating, review_count, descriptio
 ('Moby Dick', 'Herman Melville', 'fiction', 16.99, 4.3, 7654, 'An epic tale of obsession, following Captain Ahab''s quest for revenge against the white whale.', 'moby.jpg'),
 ('Pride and Prejudice', 'Jane Austen', 'romance', 12.99, 4.7, 13456, 'A romantic novel of manners following Elizabeth Bennet as she deals with issues of morality, education, and marriage.', 'pap.jpg'),
 ('The Great Gatsby', 'F. Scott Fitzgerald', 'fiction', 13.99, 4.6, 11234, 'A tragic story of Jay Gatsby and his pursuit of the American Dream in the Jazz Age.', 'tgg.jpg'),
-('To Kill a Mockingbird', 'Harper Lee', 'fiction', 14.99, 4.8, 14567, 'A gripping tale of racial injustice and childhood innocence in the American South during the 1930s.', 'tkam.jpg');
+('To Kill a Mockingbird', 'Harper Lee', 'fiction', 14.99, 4.8, 14567, 'A gripping tale of racial injustice and childhood innocence in the American South during the 1930s.', 'tkam.jpg')) AS seed(title, author, genre, price, rating, review_count, description, image_url)
+WHERE NOT EXISTS (SELECT 1 FROM books b WHERE b.title = seed.title AND b.author = seed.author);
 
--- test user 
-INSERT INTO users (username, email, password_hash) VALUES
-('testuser', 'test@library.com', '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890abcdefghijkl');
 
--- Grant permissions (if needed)
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO postgres;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO postgres;
+CREATE TABLE IF NOT EXISTS cart_items (
+  cart_id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  book_id INTEGER NOT NULL REFERENCES books(book_id) ON DELETE CASCADE,
+  quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 99),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (user_id, book_id)
+);
+CREATE TABLE IF NOT EXISTS orders (
+  order_id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  total_amount NUMERIC(12,2) NOT NULL CHECK (total_amount >= 0),
+  subtotal NUMERIC(12,2) NOT NULL CHECK (subtotal >= 0),
+  tax NUMERIC(12,2) NOT NULL CHECK (tax >= 0),
+  shipping_name TEXT NOT NULL, shipping_address TEXT NOT NULL,
+  shipping_city TEXT NOT NULL, shipping_state TEXT NOT NULL, shipping_zip TEXT NOT NULL,
+  card_last_four VARCHAR(4) NOT NULL, order_status VARCHAR(30) NOT NULL DEFAULT 'confirmed',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS order_items (
+  order_item_id SERIAL PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(order_id) ON DELETE CASCADE,
+  book_id INTEGER NOT NULL REFERENCES books(book_id),
+  quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 99),
+  price_at_purchase NUMERIC(10,2) NOT NULL CHECK (price_at_purchase >= 0)
+);
+CREATE INDEX IF NOT EXISTS orders_user_id_idx ON orders(user_id);
+CREATE INDEX IF NOT EXISTS order_items_order_id_idx ON order_items(order_id);
+COMMIT;

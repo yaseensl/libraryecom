@@ -1,4 +1,7 @@
 /* ====== FRONTEND JAVASCRIPT  ====== */
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
 console.log("Script.js loaded!");
 
 // Wait for DOM to be ready
@@ -64,8 +67,8 @@ document.addEventListener('DOMContentLoaded', function() {
         return;
       }
       
-      if (password.length < 6) {
-        alert('Password must be at least 6 characters');
+      if (password.length < 8 || new TextEncoder().encode(password).length > 72) {
+        alert('Password must be at least 8 characters and no more than 72 bytes');
         return;
       }
       
@@ -176,12 +179,8 @@ async function setupHeader() {
         logoutBtn.innerHTML = '<span class="logout-text">👤</span>';
         logoutContainer.appendChild(logoutBtn);
         
-        logoutBtn.addEventListener('click', async function() {
-          if (confirm('Are you sure you want to logout?')) {
-            await fetch('/auth/logout', { method: 'POST' });
-            window.location.href = 'index.html';
-          }
-        });
+        logoutBtn.setAttribute('aria-label', 'Open account profile');
+        logoutBtn.addEventListener('click', () => { window.location.href = 'profile.html'; });
       }
     } else {
       // Show login link when not logged in
@@ -211,9 +210,9 @@ async function loadBooks(limit) {
     bookList.innerHTML = booksToShow.map(book => `
       <div class="item">
         <a href="book.html?id=${book.book_id}">
-          <img src="img/${book.image_url}" alt="${book.title}" />
-          <h3>${book.title}</h3>
-          <p>by ${book.author}</p>
+          <img src="img/${escapeHtml(book.image_url)}" alt="${escapeHtml(book.title)}" />
+          <h3>${escapeHtml(book.title)}</h3>
+          <p>by ${escapeHtml(book.author)}</p>
           <p class="book-price">$${parseFloat(book.price).toFixed(2)}</p>
         </a>
       </div>
@@ -402,11 +401,11 @@ async function loadCart() {
       return `
         <div class="cart-item" data-cart-id="${item.cart_id}">
           <div class="cart-item-image">
-            <img src="img/${item.image_url}" alt="${item.title}" />
+            <img src="img/${escapeHtml(item.image_url)}" alt="${escapeHtml(item.title)}" />
           </div>
           <div class="cart-item-info">
-            <h2 class="book-title">${item.title}</h2>
-            <p class="book-author">by ${item.author}</p>
+            <h2 class="book-title">${escapeHtml(item.title)}</h2>
+            <p class="book-author">by ${escapeHtml(item.author)}</p>
             <p class="book-price">$${parseFloat(item.price).toFixed(2)} each</p>
             <label>
               Quantity:
@@ -445,10 +444,11 @@ function setupCartEventListeners() {
     const quantityInput = item.querySelector('.quantity');
     
     quantityInput.addEventListener('change', async function() {
-      const newQuantity = parseInt(this.value);
+      const newQuantity = Number(this.value);
       
-      if (newQuantity < 1) {
-        this.value = 1;
+      if (!Number.isInteger(newQuantity) || newQuantity < 1 || newQuantity > 99) {
+        alert("Quantity must be between 1 and 99");
+        loadCart();
         return;
       }
       
@@ -461,6 +461,9 @@ function setupCartEventListeners() {
         
         if (response.ok) {
           loadCart(); // Reload to update total
+        } else {
+          alert((await response.json()).error || "Unable to update quantity");
+          loadCart();
         }
       } catch (error) {
         console.error('Error updating quantity:', error);
@@ -531,7 +534,7 @@ async function loadCheckout() {
       return `
         <div class="order-item">
           <div class="order-item-info">
-            <div class="order-item-title">${item.title}</div>
+            <div class="order-item-title">${escapeHtml(item.title)}</div>
             <div class="order-item-quantity">Qty: ${item.quantity}</div>
           </div>
           <div class="order-item-price">$${itemTotal.toFixed(2)}</div>
@@ -539,7 +542,7 @@ async function loadCheckout() {
       `;
     }).join('');
 
-    const tax = subtotal * 0.10; // 10% tax
+    const tax = Math.round(Math.round(subtotal * 100) / 10) / 100; // 10% demo tax
     const total = subtotal + tax;
 
     orderItemsDiv.innerHTML = itemsHtml;
@@ -590,7 +593,7 @@ function setupCheckoutForm() {
       shippingCity: document.getElementById('shipping-city').value,
       shippingState: document.getElementById('shipping-state').value,
       shippingZip: document.getElementById('shipping-zip').value,
-      cardNumber: document.getElementById('card-number').value.replace(/\s/g, '')
+      demoPayment: document.getElementById('demo-payment').checked
     };
 
     try {

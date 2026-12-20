@@ -1,120 +1,50 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db/pool');
-
-// Middleware to check if user is logged in
-function requireAuth(req, res, next) {
-  if (!req.session.user) {
-    return res.status(401).json({ error: 'Please login to access cart' });
-  }
-  next();
+const transaction = require('../db/user-transaction');
+const validId = n => Number.isInteger(n) && n > 0 && n <= 2147483647;
+const validQuantity = n => Number.isInteger(n) && n >= 1 && n <= 99;
+router.use((req, res, next) => req.session.user ? next() : res.status(401).json({error:'Please login to access cart'}));
+function failure(res, error) {
+  if (error.status) return res.status(error.status).json({error:error.message});
+  if (error.code === '23503') return res.status(404).json({error:'Book not found'});
+  console.error('Cart operation failed', error.code || 'unknown');
+  return res.status(500).json({error:'Cart operation failed'});
 }
-
-// GET - Get all cart items for current user
-router.get('/', requireAuth, async (req, res) => {
+router.get('/', async (req,res) => {
   try {
-    console.log('Fetching cart for user:', req.session.user.id);
-    
-    const result = await pool.query(`
-      SELECT 
-        c.cart_id, c.quantity, c.created_at,
-        b.book_id, b.title, b.author, b.price, b.image_url
-      FROM cart_items c
-      JOIN books b ON c.book_id = b.book_id
-      WHERE c.user_id = $1
-      ORDER BY c.created_at DESC
-    `, [req.session.user.id]);
-
-    console.log(`Found ${result.rows.length} cart items`);
-    res.json({ cartItems: result.rows });
-  } catch (error) {
-    console.error('Error fetching cart:', error);
-    res.status(500).json({ error: 'Failed to fetch cart' });
-  }
+    const result = await pool.query(`SELECT c.cart_id,c.quantity,c.created_at,b.book_id,b.title,b.author,b.price,b.image_url
+      FROM cart_items c JOIN books b ON b.book_id=c.book_id WHERE c.user_id=$1 ORDER BY c.created_at DESC`, [req.session.user.id]);
+    res.json({cartItems:result.rows});
+  } catch (e) { failure(res,e); }
 });
-
-// POST - Add item to cart
-router.post('/', requireAuth, async (req, res) => {
-  const { bookId, quantity = 1 } = req.body;
-
-  console.log('Add to cart request:', { userId: req.session.user.id, bookId, quantity });
-
-  if (!bookId) {
-    return res.status(400).json({ error: 'Book ID required' });
-  }
-
+router.post('/', async (req,res) => {
+  const {bookId,quantity=1} = req.body || {};
+  if (!validId(bookId) || !validQuantity(quantity)) return res.status(400).json({error:'Invalid book ID or quantity (1-99)'});
   try {
-    // Check if item already in cart
-    const existing = await pool.query(
-      'SELECT cart_id, quantity FROM cart_items WHERE user_id = $1 AND book_id = $2',
-      [req.session.user.id, bookId]
-    );
-
-    if (existing.rows.length > 0) {
-      // Update quantity
-      const newQuantity = existing.rows[0].quantity + quantity;
-      await pool.query(
-        'UPDATE cart_items SET quantity = $1 WHERE cart_id = $2',
-        [newQuantity, existing.rows[0].cart_id]
-      );
-      console.log('Updated cart item quantity to', newQuantity);
-      res.json({ message: 'Cart updated', cartId: existing.rows[0].cart_id });
-    } else {
-      // Insert new item
-      const result = await pool.query(
-        'INSERT INTO cart_items (user_id, book_id, quantity) VALUES ($1, $2, $3) RETURNING cart_id',
-        [req.session.user.id, bookId, quantity]
-      );
-      console.log('Added new item to cart:', result.rows[0].cart_id);
-      res.json({ message: 'Added to cart', cartId: result.rows[0].cart_id });
-    }
-  } catch (error) {
-    console.error('Error adding to cart:', error);
-    res.status(500).json({ error: 'Failed to add to cart' });
-  }
+    const result = await transaction(req.session.user.id, client => client.query(`INSERT INTO cart_items(user_id,book_id,quantity)
+      VALUES($1,$2,$3) ON CONFLICT(user_id,book_id) DO UPDATE SET quantity=cart_items.quantity+EXCLUDED.quantity
+      WHERE cart_items.quantity+EXCLUDED.quantity<=99 RETURNING cart_id`, [req.session.user.id,bookId,quantity]));
+    if (!result.rowCount) return res.status(400).json({error:'Maximum quantity is 99'});
+    res.json({message:'Cart updated',cartId:result.rows[0].cart_id});
+  } catch (e) { failure(res,e); }
 });
-
-// PUT - Update cart item quantity
-router.put('/:cartId', requireAuth, async (req, res) => {
-  const { cartId } = req.params;
-  const { quantity } = req.body;
-
-  console.log('📝 Update cart item:', { cartId, quantity });
-
-  if (!quantity || quantity < 1) {
-    return res.status(400).json({ error: 'Invalid quantity' });
-  }
-
+router.put('/:cartId', async (req,res) => {
+  const id=Number(req.params.cartId), {quantity}=req.body || {};
+  if (!validId(id) || !validQuantity(quantity)) return res.status(400).json({error:'Invalid cart ID or quantity (1-99)'});
   try {
-    await pool.query(
-      'UPDATE cart_items SET quantity = $1 WHERE cart_id = $2 AND user_id = $3',
-      [quantity, cartId, req.session.user.id]
-    );
-    console.log('Updated cart item');
-    res.json({ message: 'Cart updated' });
-  } catch (error) {
-    console.error('Error updating cart:', error);
-    res.status(500).json({ error: 'Failed to update cart' });
-  }
+    const result=await transaction(req.session.user.id, client=>client.query('UPDATE cart_items SET quantity=$1 WHERE cart_id=$2 AND user_id=$3',[quantity,id,req.session.user.id]));
+    if (!result.rowCount) return res.status(404).json({error:'Cart item not found'});
+    res.json({message:'Cart updated'});
+  } catch(e) { failure(res,e); }
 });
-
-// DELETE - Remove item from cart
-router.delete('/:cartId', requireAuth, async (req, res) => {
-  const { cartId } = req.params;
-
-  console.log('Remove cart item:', cartId);
-
+router.delete('/:cartId', async (req,res) => {
+  const id=Number(req.params.cartId);
+  if (!validId(id)) return res.status(400).json({error:'Invalid cart ID'});
   try {
-    await pool.query(
-      'DELETE FROM cart_items WHERE cart_id = $1 AND user_id = $2',
-      [cartId, req.session.user.id]
-    );
-    console.log('Removed cart item');
-    res.json({ message: 'Item removed' });
-  } catch (error) {
-    console.error('Error removing from cart:', error);
-    res.status(500).json({ error: 'Failed to remove item' });
-  }
+    const result=await transaction(req.session.user.id, client=>client.query('DELETE FROM cart_items WHERE cart_id=$1 AND user_id=$2',[id,req.session.user.id]));
+    if (!result.rowCount) return res.status(404).json({error:'Cart item not found'});
+    res.json({message:'Item removed'});
+  } catch(e) { failure(res,e); }
 });
-
-module.exports = router;
+module.exports=router;

@@ -8,7 +8,7 @@
 
 ## 🎯 Project Overview
 
-Library() is a fully functional e-commerce web application that allows users to browse books, manage shopping carts, and complete secure checkout transactions. Built as a demonstration of modern full-stack development practices, this project showcases skills in backend architecture, database design, API development, and frontend engineering.
+Library() is a fully functional e-commerce web application that allows users to browse books, manage shopping carts, and complete simulated checkout transactions. Built as a demonstration of modern full-stack development practices, this project showcases skills in backend architecture, database design, API development, and frontend engineering.
 
 ### Key Features
 
@@ -27,7 +27,7 @@ Library() is a fully functional e-commerce web application that allows users to 
 
 ### Backend
 - **Runtime**: Node.js v18+
-- **Framework**: Express.js 4.18
+- **Framework**: Express.js 5
 - **Database**: PostgreSQL 14+
 - **Authentication**: bcrypt, express-session
 - **Database Client**: node-postgres (pg)
@@ -203,9 +203,9 @@ async function loadBooks(limit) {
    - Session-based authentication
 
 4. **Payment Security**
-   - Only last 4 digits of credit card stored
+   - Fixed demo marker stored; no card details collected
    - No full card numbers in database
-   - PCI-DSS consideration in design
+   - No payment gateway or PCI compliance claim
 
 5. **Data Integrity**
    - Foreign key constraints
@@ -287,7 +287,7 @@ router.post('/create-order', async (req, res) => {
    DB_NAME=library_db
    DB_PASS=your_password
    DB_PORT=5432
-   SESSION_SECRET=your_secret_key_here
+   SESSION_SECRET=generate_a_random_secret_of_at_least_32_characters
    PORT=3000
 
 4. **Create and initialize database**
@@ -365,7 +365,7 @@ libraryecom/
 **4. orders** - Order records
 - Stores shipping information and totals
 - Includes subtotal, tax (10%), and total amount
-- Only last 4 digits of credit card stored
+- Fixed demo marker stored; no card details collected
 
 **5. order_items** - Order line items
 - Snapshot of cart at time of purchase
@@ -403,7 +403,7 @@ users (1) ──< (N) cart_items (N) >── (1) books
 - Order summary with itemized list
 - Tax calculation (10% of subtotal)
 - Shipping information form (name, address, city, state, ZIP)
-- Payment information (demo mode)
+- Simulated payment confirmation (no card fields)
 - Order creation with database transaction
 - Automatic cart clearing after successful checkout
 - Order confirmation with order ID
@@ -541,3 +541,8 @@ While this is primarily a portfolio project, contributions, issues, and feature 
 **⭐ If you found this project helpful or interesting, please consider giving it a star!**
 
 **Last Updated**: December 2025
+
+
+## Demo and deployment notes
+
+This is an educational application. Checkout simulates payment without collecting card data; use fictional shipping information. The 10% tax is a demo assumption. The default express-session MemoryStore is intended for local development, not a production deployment. Before deploying publicly, add a persistent session store, HTTPS, login throttling and CSRF protection. Use a fresh database for initial testing; existing schemas may need separate migrations.

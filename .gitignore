@@ -1,5 +1,5 @@
 .env
-node_mudules/
+node_modules/
 __pycache__/
 *.log
 .DS_Store
@@ -9,3 +9,9 @@ dist/
 build/
 *.pyc
 *.pyo
+.env.*
+!.env.example
+backup.sql
+backup.tar
+*.backup
+*.dump

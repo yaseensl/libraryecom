@@ -120,8 +120,8 @@
               try {
                 const res = await fetch("/auth/delete-account", { method: "DELETE" });
                 const result = await res.json();
-                alert(result.message);
-                window.location.href = "index.html";
+                alert(result.message || result.error);
+                if (res.ok) window.location.href = "index.html";
               } catch (err) {
                 console.error(err);
                 alert("Error deleting account");
